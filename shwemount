@@ -89,12 +89,32 @@ try_fskit() {   # id name
   return 1
 }
 
+LASTERR="$STATE_DIR/last_error"
+
+find_nfs_mp() {   # $1 name
+  local mp
+  mp=$(mount | grep -E " on /Volumes/$1( |-[0-9]+ )" | tail -1 | sed -E 's/^.* on (.*) \(.*$/\1/')
+  [ -z "$mp" ] && mp=$(mount | grep -iE '\(nfs' | tail -1 | sed -E 's/^.* on (.*) \(.*$/\1/')
+  echo "$mp"
+}
+
+admin_run() {     # $1 command string, $2 prompt  → runs with the macOS password box
+  local sh; sh=$(printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g')
+  osascript -e "do shell script \"$sh\" with administrator privileges with prompt \"$2\"" 2>&1
+}
+
 try_ntfsmac() { # id name
-  ntfsmac mount "$1" </dev/null >/dev/null 2>&1 || return 1
-  local mp; sleep 1
-  mp=$(mount | grep -E " on /Volumes/$2( |-)" | tail -1 | sed -E 's/^.* on (.*) \(.*$/\1/')
-  [ -z "$mp" ] && mp=$(mount | grep -i nfs | tail -1 | sed -E 's/^.* on (.*) \(.*$/\1/')
-  [ -z "$mp" ] && return 1
+  local bin out mp; bin=$(command -v ntfsmac)
+  # 1) plain user run (works when ntfsmac needs no password)
+  out=$("$bin" mount "$1" </dev/null 2>&1); local rc=$?
+  if [ $rc -ne 0 ] || [ -z "$(find_nfs_mp "$2")" ]; then
+    # 2) retry with administrator rights (GUI password box) – raw disk access often needs it
+    out="$out
+--- retry as administrator ---
+$(admin_run "export HOME='$HOME' PATH='/opt/homebrew/bin:/opt/homebrew/sbin:/usr/bin:/bin:/usr/sbin:/sbin'; '$bin' mount $1 </dev/null 2>&1" "Shwe Mount needs your password to open $2 for writing.")"
+  fi
+  sleep 1; mp=$(find_nfs_mp "$2")
+  if [ -z "$mp" ]; then printf '[ntfsmac]\n%s\n' "$out" | tail -n 12 >> "$LASTERR"; return 1; fi
   state_set "$1" ntfsmac "$mp"; echo "$mp"; return 0
 }
 
@@ -113,6 +133,7 @@ cmd_mount() {
   inf=$(info "$id"); [ -n "$inf" ] || die "no such disk: $id"
   name=$(field "Volume Name" "$inf"); [ -z "$name" ] && name="$id"
   name=$(printf '%s' "$name" | tr '/:' '__')
+  : > "$STATE_DIR/last_error"
   list=$(backends); [ -n "$list" ] || die "no NTFS write backend installed — run: shwemount doctor"
   for be in $list; do
     case "$be" in
@@ -124,14 +145,17 @@ cmd_mount() {
     if [ $? -eq 0 ] && [ -n "$mp" ]; then echo "OK	$id	$be	$mp"; return 0; fi
   done
   diskutil mount "$id" >/dev/null 2>&1   # give the user back the read-only mount
-  die "could not mount $id read/write (tried: $(echo $list))"
+  echo "shwemount: could not mount $id read/write (tried: $(echo $list))" >&2
+  [ -s "$STATE_DIR/last_error" ] && { echo >&2; cat "$STATE_DIR/last_error" >&2; }
+  exit 1
 }
 
 cmd_unmount() {
   local id rec be mp; id=$(clean_id "${1:-}")
   rec=$(state_get "$id"); be=$(printf '%s' "$rec" | cut -f2); mp=$(printf '%s' "$rec" | cut -f3)
   case "$be" in
-    ntfsmac) ntfsmac unmount "$id" </dev/null >/dev/null 2>&1 || umount "$mp" 2>/dev/null ;;
+    ntfsmac) ntfsmac unmount "$id" </dev/null >/dev/null 2>&1 || umount "$mp" 2>/dev/null \
+               || admin_run "'$(command -v ntfsmac)' unmount $id </dev/null" "Shwe Mount needs your password to unmount the drive." >/dev/null ;;
     fskit)   umount "$mp" 2>/dev/null || diskutil unmount "$mp" >/dev/null 2>&1 ;;
     ntfs3g)  diskutil unmount "$mp" >/dev/null 2>&1 || umount "$mp" 2>/dev/null ;;
     *)       diskutil unmount "$id" >/dev/null 2>&1 ;;
