@@ -182,10 +182,10 @@ cmd_doctor() {
   local ok="✅" no="—"
   echo "Shwe Mount doctor  ($(sw_vers -productVersion 2>/dev/null), $(uname -m))"
   echo
-  if have_fskit;   then echo "$ok fskit    FSKit ntfs3g extension enabled"; else echo "$no fskit    not found  → install xntfs (Mac App Store), then System Settings › General › Login Items & Extensions › File System Extensions › turn on ntfs3g"; fi
+  if have_fskit; then echo "$ok fskit    FSKit ntfs3g extension (bonus driver)"; fi
   if command -v ntfsmac >/dev/null 2>&1; then echo "$ok ntfsmac  $(command -v ntfsmac)"; else echo "✗ ntfsmac  missing  → menu › Install / Repair Driver…"; fi
   if alfs_bin >/dev/null; then echo "$ok anylinuxfs  $(alfs_bin)   (engine for ntfsmac)"; else echo "✗ anylinuxfs  missing — ntfsmac cannot mount without it  → menu › Install / Repair Driver…"; fi
-  if have_ntfs3g;  then echo "$ok ntfs3g   $(ntfs3g_bin) + macFUSE"; else echo "$no ntfs3g   not found  → brew install --cask macfuse && brew tap gromgit/fuse && brew install gromgit/fuse/ntfs-3g-mac   (needs reduced security on Apple Silicon)"; fi
+  if have_ntfs3g; then echo "$ok ntfs3g   $(ntfs3g_bin) + macFUSE (bonus driver)"; fi
   echo; o=$(backends | tr '\n' ' '); if [ -n "$o" ]; then echo "Ready ✅   order used: $o"; else echo "NOT READY ✗  → click Install / Repair Driver… in the Shwe Mount menu"; fi
 }
 
