@@ -1,0 +1,90 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0.35" y2="1">
+      <stop offset="0" stop-color="#2b3f8f"/>
+      <stop offset="0.55" stop-color="#16225a"/>
+      <stop offset="1" stop-color="#0b1236"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.62" r="0.55">
+      <stop offset="0" stop-color="#ffc94a" stop-opacity="0.38"/>
+      <stop offset="1" stop-color="#ffc94a" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff2b8"/>
+      <stop offset="0.28" stop-color="#ffd463"/>
+      <stop offset="0.7" stop-color="#e3a12a"/>
+      <stop offset="1" stop-color="#a8681a"/>
+    </linearGradient>
+    <linearGradient id="goldTop" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#fffbe6"/>
+      <stop offset="0.5" stop-color="#ffe08a"/>
+      <stop offset="1" stop-color="#f0b43c"/>
+    </linearGradient>
+    <linearGradient id="face" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#8a5a12"/>
+      <stop offset="1" stop-color="#5e3b0a"/>
+    </linearGradient>
+    <linearGradient id="badge" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#4ef0a0"/>
+      <stop offset="1" stop-color="#0fa868"/>
+    </linearGradient>
+    <linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.22"/>
+      <stop offset="0.45" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="150%">
+      <feDropShadow dx="0" dy="18" stdDeviation="22" flood-color="#000" flood-opacity="0.45"/>
+    </filter>
+    <filter id="soft" x="-30%" y="-30%" width="160%" height="170%">
+      <feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="#000" flood-opacity="0.5"/>
+    </filter>
+    <clipPath id="sq"><rect x="100" y="100" width="824" height="824" rx="186"/></clipPath>
+  </defs>
+
+  <!-- squircle tile -->
+  <g filter="url(#shadow)">
+    <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#bg)"/>
+  </g>
+  <g clip-path="url(#sq)">
+    <rect x="100" y="100" width="824" height="824" fill="url(#glow)"/>
+    <!-- subtle pagoda-like rays -->
+    <g stroke="#ffd463" stroke-opacity="0.07" stroke-width="10">
+      <line x1="512" y1="640" x2="150" y2="180"/><line x1="512" y1="640" x2="330" y2="110"/>
+      <line x1="512" y1="640" x2="512" y2="100"/><line x1="512" y1="640" x2="694" y2="110"/>
+      <line x1="512" y1="640" x2="874" y2="180"/>
+    </g>
+    <rect x="100" y="100" width="824" height="824" fill="url(#sheen)"/>
+  </g>
+
+  <!-- golden drive -->
+  <g filter="url(#soft)">
+    <!-- top slab -->
+    <path d="M250 520 L330 420 H694 L774 520 Z" fill="url(#goldTop)"/>
+    <!-- body -->
+    <rect x="250" y="516" width="524" height="200" rx="34" fill="url(#gold)"/>
+  </g>
+  <rect x="282" y="518" width="460" height="8" rx="4" fill="#fff4c4" opacity="0.7"/>
+  <!-- face plate -->
+  <rect x="290" y="600" width="444" height="64" rx="32" fill="url(#face)"/>
+  <rect x="290" y="600" width="444" height="22" rx="11" fill="#000" opacity="0.18"/>
+  <!-- vents -->
+  <g fill="#ffd463" opacity="0.55">
+    <rect x="330" y="622" width="14" height="22" rx="7"/><rect x="362" y="622" width="14" height="22" rx="7"/>
+    <rect x="394" y="622" width="14" height="22" rx="7"/><rect x="426" y="622" width="14" height="22" rx="7"/>
+  </g>
+  <!-- LED -->
+  <circle cx="686" cy="632" r="17" fill="#3dffa2"/>
+  <circle cx="686" cy="632" r="34" fill="#3dffa2" opacity="0.25"/>
+
+  <!-- read / write badge -->
+  <g filter="url(#soft)">
+    <circle cx="720" cy="330" r="124" fill="url(#badge)"/>
+  </g>
+  <circle cx="720" cy="330" r="124" fill="none" stroke="#ffffff" stroke-opacity="0.85" stroke-width="10"/>
+  <g fill="#ffffff">
+    <!-- up arrow -->
+    <path d="M684 248 L730 300 H700 V392 H668 V300 H638 Z"/>
+    <!-- down arrow -->
+    <path d="M756 412 L802 360 H772 V268 H740 V360 H710 Z"/>
+  </g>
+</svg>
