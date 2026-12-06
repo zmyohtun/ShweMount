@@ -46,8 +46,7 @@ have_ntfs3g()  { ntfs3g_bin >/dev/null && [ -d /Library/Filesystems/macfuse.fs ]
 backends() {
   if [ -n "${SHWE_BACKEND:-}" ]; then echo "$SHWE_BACKEND"; return; fi
   have_fskit   && echo fskit
-  alfs_bin >/dev/null && echo anylinuxfs
-  have_ntfsmac && echo ntfsmac
+  if alfs_bin >/dev/null; then echo anylinuxfs; else have_ntfsmac && echo ntfsmac; fi
   have_ntfs3g  && echo ntfs3g
 }
 
@@ -116,7 +115,11 @@ try_anylinuxfs() { # id name   — direct anylinuxfs (NFS micro-VM), sudo asks v
   local bin before log pid mp i; bin=$(alfs_bin) || return 1
   before=$(nfs_mounts); log="$STATE_DIR/anylinuxfs.log"
   diskutil unmount "$1" >/dev/null 2>&1
-  nohup "$bin" mount "/dev/$1" </dev/null >"$log" 2>&1 &
+  if [ -n "${SUDO_ASKPASS:-}" ]; then
+    nohup sudo -A -E "$bin" mount "/dev/$1" </dev/null >"$log" 2>&1 &
+  else
+    nohup "$bin" mount "/dev/$1" </dev/null >"$log" 2>&1 &
+  fi
   pid=$!
   for i in $(seq 1 90); do
     sleep 1
@@ -190,7 +193,8 @@ cmd_unmount() {
   case "$be" in
     ntfsmac) ntfsmac unmount "$id" </dev/null >/dev/null 2>&1 || umount "$mp" 2>/dev/null \
                || admin_run "'$(command -v ntfsmac)' unmount $id </dev/null" "Shwe Mount needs your password to unmount the drive." >/dev/null ;;
-    anylinuxfs) "$(alfs_bin)" unmount "$mp" </dev/null >/dev/null 2>&1 || "$(alfs_bin)" unmount </dev/null >/dev/null 2>&1 || diskutil unmount "$mp" >/dev/null 2>&1 ;;
+    anylinuxfs) sudo -A -E "$(alfs_bin)" unmount "$mp" </dev/null >/dev/null 2>&1 || diskutil unmount "$mp" >/dev/null 2>&1 \
+                  || sudo -A umount -f "$mp" >/dev/null 2>&1 ;;
     fskit)   umount "$mp" 2>/dev/null || diskutil unmount "$mp" >/dev/null 2>&1 ;;
     ntfs3g)  diskutil unmount "$mp" >/dev/null 2>&1 || umount "$mp" 2>/dev/null ;;
     *)       diskutil unmount "$id" >/dev/null 2>&1 ;;
