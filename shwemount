@@ -32,7 +32,8 @@ clean_id() { local d="${1#/dev/}"; [[ "$d" =~ ^disk[0-9]+(s[0-9]+)?$ ]] || die "
 
 # ── backend detection ────────────────────────────────────────
 have_fskit()   { pluginkit -m -p com.apple.fskit.fsmodule 2>/dev/null | grep -qi ntfs; }
-have_ntfsmac() { command -v ntfsmac >/dev/null 2>&1; }
+alfs_bin()     { for p in "$(command -v anylinuxfs 2>/dev/null)" /opt/homebrew/bin/anylinuxfs /usr/local/bin/anylinuxfs; do [ -n "$p" ] && [ -x "$p" ] && { echo "$p"; return 0; }; done; return 1; }
+have_ntfsmac() { command -v ntfsmac >/dev/null 2>&1 && alfs_bin >/dev/null; }
 ntfs3g_bin()   { for p in "$(command -v ntfs-3g 2>/dev/null)" /opt/homebrew/sbin/ntfs-3g /opt/homebrew/bin/ntfs-3g /usr/local/sbin/ntfs-3g /usr/local/bin/ntfs-3g; do [ -n "$p" ] && [ -x "$p" ] && { echo "$p"; return 0; }; done; return 1; }
 have_ntfs3g()  { ntfs3g_bin >/dev/null && [ -d /Library/Filesystems/macfuse.fs ]; }
 
@@ -182,9 +183,10 @@ cmd_doctor() {
   echo "Shwe Mount doctor  ($(sw_vers -productVersion 2>/dev/null), $(uname -m))"
   echo
   if have_fskit;   then echo "$ok fskit    FSKit ntfs3g extension enabled"; else echo "$no fskit    not found  → install xntfs (Mac App Store), then System Settings › General › Login Items & Extensions › File System Extensions › turn on ntfs3g"; fi
-  if have_ntfsmac; then echo "$ok ntfsmac  $(command -v ntfsmac)"; else echo "$no ntfsmac  not found  → brew tap khr898/ntfsmac && brew install ntfsmac   (recommended for M-series)"; fi
+  if command -v ntfsmac >/dev/null 2>&1; then echo "$ok ntfsmac  $(command -v ntfsmac)"; else echo "✗ ntfsmac  missing  → menu › Install / Repair Driver…"; fi
+  if alfs_bin >/dev/null; then echo "$ok anylinuxfs  $(alfs_bin)   (engine for ntfsmac)"; else echo "✗ anylinuxfs  missing — ntfsmac cannot mount without it  → menu › Install / Repair Driver…"; fi
   if have_ntfs3g;  then echo "$ok ntfs3g   $(ntfs3g_bin) + macFUSE"; else echo "$no ntfs3g   not found  → brew install --cask macfuse && brew tap gromgit/fuse && brew install gromgit/fuse/ntfs-3g-mac   (needs reduced security on Apple Silicon)"; fi
-  echo; echo "Order used: $(backends | tr '\n' ' ')"
+  echo; o=$(backends | tr '\n' ' '); if [ -n "$o" ]; then echo "Ready ✅   order used: $o"; else echo "NOT READY ✗  → click Install / Repair Driver… in the Shwe Mount menu"; fi
 }
 
 case "${1:-}" in

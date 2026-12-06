@@ -162,18 +162,26 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         do { if s.status == .enabled { try s.unregister() } else { try s.register() } }
         catch { alert("Launch at login", error.localizedDescription) }
     }
-    @objc func doctor() { q.async { let (_, o) = self.run(["doctor"]); DispatchQueue.main.async { self.alert("Shwe Mount — backends", o) } } }
+    @objc func doctor() {
+        q.async { let (_, o) = self.run(["doctor"]); DispatchQueue.main.async {
+            if o.contains("NOT READY") {
+                if self.alert("Shwe Mount — backends", o, button: "Install Driver") { self.runSetup() }
+            } else { self.alert("Shwe Mount — backends", o) }
+        } }
+    }
     @objc func quit() { NSApp.terminate(nil) }
 
-    func alert(_ title: String, _ text: String) {
+    @discardableResult
+    func alert(_ title: String, _ text: String, button: String? = nil) -> Bool {
         NSApp.activate(ignoringOtherApps: true)
         let a = NSAlert(); a.messageText = title
+        if let b = button { a.addButton(withTitle: b); a.addButton(withTitle: "Close") }
         let tv = NSTextField(wrappingLabelWithString: text)
         tv.font = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
         tv.preferredMaxLayoutWidth = 560; tv.isSelectable = true
         tv.frame = NSRect(x: 0, y: 0, width: 560, height: tv.intrinsicContentSize.height)
         a.accessoryView = tv
-        a.runModal()
+        return a.runModal() == .alertFirstButtonReturn && button != nil
     }
 
     // MARK: menu
