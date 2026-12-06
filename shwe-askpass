@@ -1,0 +1,6 @@
+#!/bin/bash
+# Graphical password helper for sudo (SUDO_ASKPASS). Prints the password to stdout.
+DIR="$(cd "$(dirname "$0")" && pwd)"
+ICON="$DIR/AppIcon.icns"; [ -f "$ICON" ] || ICON="/Applications/Shwe Mount.app/Contents/Resources/AppIcon.icns"
+if [ -f "$ICON" ]; then IC="with icon file (POSIX file \"$ICON\")"; else IC="with icon caution"; fi
+osascript -e "display dialog \"Shwe Mount needs your Mac login password to open the NTFS drive for reading and writing.\" with title \"Shwe Mount\" default answer \"\" with hidden answer $IC buttons {\"Cancel\", \"OK\"} default button \"OK\"" -e 'text returned of result' 2>/dev/null

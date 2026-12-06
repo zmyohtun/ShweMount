@@ -45,6 +45,9 @@ mkdir -p /opt/homebrew/bin 2>/dev/null
 SELF_DIR="$(cd "$(dirname "$0")" && pwd)"
 [ -f "$SELF_DIR/shwemount" ] && cp "$SELF_DIR/shwemount" /opt/homebrew/bin/shwemount && chmod +x /opt/homebrew/bin/shwemount
 [ -f "/Applications/Shwe Mount.app/Contents/Resources/shwemount" ] && cp "/Applications/Shwe Mount.app/Contents/Resources/shwemount" /opt/homebrew/bin/shwemount && chmod +x /opt/homebrew/bin/shwemount
+for f in shwe-askpass; do
+  [ -f "/Applications/Shwe Mount.app/Contents/Resources/$f" ] && cp "/Applications/Shwe Mount.app/Contents/Resources/$f" /opt/homebrew/bin/$f && chmod +x /opt/homebrew/bin/$f
+done
 xattr -dr com.apple.quarantine "/Applications/Shwe Mount.app" 2>/dev/null
 
 say "Checking…"

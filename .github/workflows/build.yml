@@ -5,7 +5,7 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
-      - run: chmod +x build.sh shwemount setup.sh && ./build.sh
+      - run: chmod +x build.sh shwemount setup.sh shwe-askpass && ./build.sh
       - name: Make DMG
         run: |
           mkdir dmg && cp -R "Shwe Mount.app" dmg/ && ln -s /Applications dmg/Applications

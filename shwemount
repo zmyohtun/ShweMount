@@ -5,8 +5,9 @@
 #
 #  Picks the best backend you have installed, in this order:
 #    1. fskit   – FSKit extension "ntfs3g" (xntfs, App Store)   no kext, no sudo
-#    2. ntfsmac – anylinuxfs micro-VM over local NFS (brew)    no kext, no sudo
-#    3. ntfs3g  – ntfs-3g + macFUSE (gromgit/fuse tap)          asks admin password
+#    2. anylinuxfs – micro-VM over local NFS (brew)            no kext, password box
+#    3. ntfsmac – wrapper around anylinuxfs (brew)               no kext
+#    4. ntfs3g  – ntfs-3g + macFUSE (gromgit/fuse tap)          asks admin password
 #
 #  Usage:
 #    shwemount list                 NTFS volumes (tab separated)
@@ -20,9 +21,14 @@
 set -u
 export PATH="/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/local/sbin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 
+SELF_DIR="$(cd "$(dirname "$0")" && pwd)"
+for a in "$SELF_DIR/shwe-askpass" "/Applications/Shwe Mount.app/Contents/Resources/shwe-askpass"; do
+  [ -x "$a" ] && { export SUDO_ASKPASS="$a"; break; }
+done
 STATE_DIR="$HOME/.shwemount"
 STATE="$STATE_DIR/state"          # id<TAB>backend<TAB>mountpoint
 mkdir -p "$STATE_DIR"; touch "$STATE"
+LASTERR="$STATE_DIR/last_error"
 
 die()  { echo "shwemount: $*" >&2; exit 1; }
 info() { diskutil info "$1" 2>/dev/null; }
@@ -40,6 +46,7 @@ have_ntfs3g()  { ntfs3g_bin >/dev/null && [ -d /Library/Filesystems/macfuse.fs ]
 backends() {
   if [ -n "${SHWE_BACKEND:-}" ]; then echo "$SHWE_BACKEND"; return; fi
   have_fskit   && echo fskit
+  alfs_bin >/dev/null && echo anylinuxfs
   have_ntfsmac && echo ntfsmac
   have_ntfs3g  && echo ntfs3g
 }
@@ -90,7 +97,6 @@ try_fskit() {   # id name
   return 1
 }
 
-LASTERR="$STATE_DIR/last_error"
 
 find_nfs_mp() {   # $1 name
   local mp
@@ -102,6 +108,32 @@ find_nfs_mp() {   # $1 name
 admin_run() {     # $1 command string, $2 prompt  → runs with the macOS password box
   local sh; sh=$(printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g')
   osascript -e "do shell script \"$sh\" with administrator privileges with prompt \"$2\"" 2>&1
+}
+
+nfs_mounts() { mount | grep -iE '\((nfs|smbfs)' | sed -E 's/^.* on (.*) \(.*$/\1/' | sort; }
+
+try_anylinuxfs() { # id name   — direct anylinuxfs (NFS micro-VM), sudo asks via Shwe password box
+  local bin before log pid mp i; bin=$(alfs_bin) || return 1
+  before=$(nfs_mounts); log="$STATE_DIR/anylinuxfs.log"
+  diskutil unmount "$1" >/dev/null 2>&1
+  nohup "$bin" mount "/dev/$1" </dev/null >"$log" 2>&1 &
+  pid=$!
+  for i in $(seq 1 90); do
+    sleep 1
+    mp=$(comm -13 <(echo "$before") <(nfs_mounts) | head -1)
+    [ -n "$mp" ] && break
+    if ! kill -0 "$pid" 2>/dev/null; then
+      wait "$pid"; local rc=$?
+      mp=$(comm -13 <(echo "$before") <(nfs_mounts) | head -1)
+      [ -n "$mp" ] && break
+      [ $rc -ne 0 ] && break
+    fi
+  done
+  if [ -z "$mp" ]; then
+    printf '[anylinuxfs]\n%s\n' "$(tail -n 12 "$log")" >> "$LASTERR"
+    kill "$pid" 2>/dev/null; return 1
+  fi
+  state_set "$1" anylinuxfs "$mp"; echo "$mp"; return 0
 }
 
 try_ntfsmac() { # id name
@@ -139,6 +171,7 @@ cmd_mount() {
   for be in $list; do
     case "$be" in
       fskit)   mp=$(try_fskit   "$id" "$name") ;;
+      anylinuxfs) mp=$(try_anylinuxfs "$id" "$name") ;;
       ntfsmac) mp=$(try_ntfsmac "$id" "$name") ;;
       ntfs3g)  mp=$(try_ntfs3g  "$id" "$name") ;;
       *) die "unknown backend $be" ;;
@@ -157,6 +190,7 @@ cmd_unmount() {
   case "$be" in
     ntfsmac) ntfsmac unmount "$id" </dev/null >/dev/null 2>&1 || umount "$mp" 2>/dev/null \
                || admin_run "'$(command -v ntfsmac)' unmount $id </dev/null" "Shwe Mount needs your password to unmount the drive." >/dev/null ;;
+    anylinuxfs) "$(alfs_bin)" unmount "$mp" </dev/null >/dev/null 2>&1 || "$(alfs_bin)" unmount </dev/null >/dev/null 2>&1 || diskutil unmount "$mp" >/dev/null 2>&1 ;;
     fskit)   umount "$mp" 2>/dev/null || diskutil unmount "$mp" >/dev/null 2>&1 ;;
     ntfs3g)  diskutil unmount "$mp" >/dev/null 2>&1 || umount "$mp" 2>/dev/null ;;
     *)       diskutil unmount "$id" >/dev/null 2>&1 ;;
@@ -184,7 +218,7 @@ cmd_doctor() {
   echo
   if have_fskit; then echo "$ok fskit    FSKit ntfs3g extension (bonus driver)"; fi
   if command -v ntfsmac >/dev/null 2>&1; then echo "$ok ntfsmac  $(command -v ntfsmac)"; else echo "✗ ntfsmac  missing  → menu › Install / Repair Driver…"; fi
-  if alfs_bin >/dev/null; then echo "$ok anylinuxfs  $(alfs_bin)   (engine for ntfsmac)"; else echo "✗ anylinuxfs  missing — ntfsmac cannot mount without it  → menu › Install / Repair Driver…"; fi
+  if alfs_bin >/dev/null; then echo "$ok anylinuxfs  $(alfs_bin)   (main driver)"; else echo "✗ anylinuxfs  missing — ntfsmac cannot mount without it  → menu › Install / Repair Driver…"; fi
   if have_ntfs3g; then echo "$ok ntfs3g   $(ntfs3g_bin) + macFUSE (bonus driver)"; fi
   echo; o=$(backends | tr '\n' ' '); if [ -n "$o" ]; then echo "Ready ✅   order used: $o"; else echo "NOT READY ✗  → click Install / Repair Driver… in the Shwe Mount menu"; fi
 }

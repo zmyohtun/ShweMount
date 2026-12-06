@@ -12,6 +12,7 @@ echo "→ compiling (arm64, -Osize)…"
 xcrun swiftc -Osize -target arm64-apple-macos13.0 main.swift -o "$APP/Contents/MacOS/ShweMount"
 strip -x "$APP/Contents/MacOS/ShweMount" 2>/dev/null || true
 cp shwemount "$APP/Contents/Resources/shwemount"; chmod +x "$APP/Contents/Resources/shwemount"
+cp shwe-askpass "$APP/Contents/Resources/shwe-askpass"; chmod +x "$APP/Contents/Resources/shwe-askpass"
 cp setup.sh "$APP/Contents/Resources/setup.sh"; chmod +x "$APP/Contents/Resources/setup.sh"
 [ -d AppIcon.iconset ] && iconutil -c icns AppIcon.iconset -o "$APP/Contents/Resources/AppIcon.icns"
 
@@ -25,8 +26,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>CFBundleExecutable</key><string>ShweMount</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>1.3</string>
-  <key>CFBundleVersion</key><string>5</string>
+  <key>CFBundleShortVersionString</key><string>1.4</string>
+  <key>CFBundleVersion</key><string>6</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>LSArchitecturePriority</key><array><string>arm64</string></array>
   <key>LSUIElement</key><true/>
