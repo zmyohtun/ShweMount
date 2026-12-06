@@ -1,0 +1,174 @@
+#!/bin/bash
+# ─────────────────────────────────────────────────────────────
+#  shwemount — tiny NTFS read/write mounter for Apple Silicon
+#  Part of Shwe Mount. No kernel extension of its own.
+#
+#  Picks the best backend you have installed, in this order:
+#    1. fskit   – FSKit extension "ntfs3g" (xntfs, App Store)   no kext, no sudo
+#    2. ntfsmac – anylinuxfs micro-VM over local NFS (brew)    no kext, no sudo
+#    3. ntfs3g  – ntfs-3g + macFUSE (gromgit/fuse tap)          asks admin password
+#
+#  Usage:
+#    shwemount list                 NTFS volumes (tab separated)
+#    shwemount mount  <diskXsY>     mount read/write
+#    shwemount unmount <diskXsY>    unmount (eject keeps disk powered)
+#    shwemount eject  <diskXsY>     unmount + eject whole disk
+#    shwemount auto                 mount every read-only NTFS volume RW
+#    shwemount doctor               show which backends are ready
+#  Env: SHWE_BACKEND=fskit|ntfsmac|ntfs3g  to force one backend
+# ─────────────────────────────────────────────────────────────
+set -u
+export PATH="/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/local/sbin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
+
+STATE_DIR="$HOME/.shwemount"
+STATE="$STATE_DIR/state"          # id<TAB>backend<TAB>mountpoint
+mkdir -p "$STATE_DIR"; touch "$STATE"
+
+die()  { echo "shwemount: $*" >&2; exit 1; }
+info() { diskutil info "$1" 2>/dev/null; }
+field(){ printf '%s\n' "$2" | awk -F': *' -v k="$1" '$1 ~ "^ *"k"$" {sub(/^[^:]*: */,""); print; exit}'; }
+
+clean_id() { local d="${1#/dev/}"; [[ "$d" =~ ^disk[0-9]+(s[0-9]+)?$ ]] || die "bad disk id: $1"; echo "$d"; }
+
+# ── backend detection ────────────────────────────────────────
+have_fskit()   { pluginkit -m -p com.apple.fskit.fsmodule 2>/dev/null | grep -qi ntfs; }
+have_ntfsmac() { command -v ntfsmac >/dev/null 2>&1; }
+ntfs3g_bin()   { for p in "$(command -v ntfs-3g 2>/dev/null)" /opt/homebrew/sbin/ntfs-3g /opt/homebrew/bin/ntfs-3g /usr/local/sbin/ntfs-3g /usr/local/bin/ntfs-3g; do [ -n "$p" ] && [ -x "$p" ] && { echo "$p"; return 0; }; done; return 1; }
+have_ntfs3g()  { ntfs3g_bin >/dev/null && [ -d /Library/Filesystems/macfuse.fs ]; }
+
+backends() {
+  if [ -n "${SHWE_BACKEND:-}" ]; then echo "$SHWE_BACKEND"; return; fi
+  have_fskit   && echo fskit
+  have_ntfsmac && echo ntfsmac
+  have_ntfs3g  && echo ntfs3g
+}
+
+# ── state helpers ────────────────────────────────────────────
+state_get() { awk -F'\t' -v i="$1" '$1==i{print; exit}' "$STATE"; }
+state_set() { state_del "$1"; printf '%s\t%s\t%s\n' "$1" "$2" "$3" >> "$STATE"; }
+state_del() { local t; t=$(mktemp); awk -F'\t' -v i="$1" '$1!=i' "$STATE" > "$t" && mv "$t" "$STATE"; }
+is_mounted_at() { mount | grep -q " on $1 ("; }
+
+# ── list ─────────────────────────────────────────────────────
+# id  name  size  mountpoint  rw|ro|off  backend
+cmd_list() {
+  local ids id inf bundle name size mp ro st be rec
+  ids=$(diskutil list 2>/dev/null | awk '/Windows_NTFS|Microsoft Basic Data/{print $NF}' | grep -E '^disk[0-9]+s[0-9]+$')
+  for id in $ids; do
+    inf=$(info "$id")
+    bundle=$(field "Type \\(Bundle\\)" "$inf"); pers=$(field "File System Personality" "$inf")
+    printf '%s %s' "$bundle" "$pers" | grep -qi ntfs || continue
+    name=$(field "Volume Name" "$inf"); [ -z "$name" ] && name="$id"
+    size=$(field "Disk Size" "$inf" | awk '{print $1" "$2}')
+    mp=$(field "Mount Point" "$inf"); ro=$(field "Volume Read-Only" "$inf"); be="macOS"
+    rec=$(state_get "$id")
+    if [ -n "$rec" ]; then
+      local smp; smp=$(printf '%s' "$rec" | cut -f3); be=$(printf '%s' "$rec" | cut -f2)
+      if is_mounted_at "$smp"; then mp="$smp"; ro="No"; else state_del "$id"; be="macOS"; fi
+    fi
+    if [ -z "$mp" ]; then st=off; elif printf '%s' "$ro" | grep -q '^No'; then st=rw; else st=ro; fi
+    [ "$st" = off ] && be="-"
+    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$id" "$name" "$size" "${mp:--}" "$st" "$be"
+  done
+}
+
+pick_mountpoint() {   # $1 name  $2 id
+  local base="/Volumes/$1"
+  if [ ! -e "$base" ] || { [ -d "$base" ] && [ -z "$(ls -A "$base" 2>/dev/null)" ] && ! is_mounted_at "$base"; }; then
+    mkdir -p "$base" 2>/dev/null && { echo "$base"; return; }
+  fi
+  base="$HOME/ShweMount/$1"; mkdir -p "$base"; echo "$base"
+}
+
+# ── mount ────────────────────────────────────────────────────
+try_fskit() {   # id name
+  local mp; diskutil unmount "$1" >/dev/null 2>&1
+  mp=$(pick_mountpoint "$2" "$1")
+  if mount -F -t ntfs3g "$1" "$mp" 2>/dev/null || mount -F -t ntfs3g "/dev/$1" "$mp" 2>/dev/null; then
+    state_set "$1" fskit "$mp"; echo "$mp"; return 0; fi
+  return 1
+}
+
+try_ntfsmac() { # id name
+  ntfsmac mount "$1" </dev/null >/dev/null 2>&1 || return 1
+  local mp; sleep 1
+  mp=$(mount | grep -E " on /Volumes/$2( |-)" | tail -1 | sed -E 's/^.* on (.*) \(.*$/\1/')
+  [ -z "$mp" ] && mp=$(mount | grep -i nfs | tail -1 | sed -E 's/^.* on (.*) \(.*$/\1/')
+  [ -z "$mp" ] && return 1
+  state_set "$1" ntfsmac "$mp"; echo "$mp"; return 0
+}
+
+try_ntfs3g() {  # id name   (needs admin – macOS shows its own password box)
+  local bin mp q; bin=$(ntfs3g_bin) || return 1
+  mp="/Volumes/$2"; q=$(printf '%s' "$2" | sed "s/'/'\\\\''/g")
+  local sh="diskutil unmount force $1 >/dev/null 2>&1; mkdir -p '/Volumes/$q' && '$bin' /dev/$1 '/Volumes/$q' -o local -o allow_other -o auto_xattr -o auto_cache -o noappledouble -o 'volname=$q' -o uid=$(id -u) -o gid=$(id -g)"
+  sh=$(printf '%s' "$sh" | sed 's/\\/\\\\/g; s/"/\\"/g')
+  osascript -e "do shell script \"$sh\" with administrator privileges with prompt \"Shwe Mount needs your password to open $q for writing.\"" >/dev/null 2>&1 || return 1
+  is_mounted_at "$mp" || return 1
+  state_set "$1" ntfs3g "$mp"; echo "$mp"; return 0
+}
+
+cmd_mount() {
+  local id name inf be mp list; id=$(clean_id "${1:-}")
+  inf=$(info "$id"); [ -n "$inf" ] || die "no such disk: $id"
+  name=$(field "Volume Name" "$inf"); [ -z "$name" ] && name="$id"
+  name=$(printf '%s' "$name" | tr '/:' '__')
+  list=$(backends); [ -n "$list" ] || die "no NTFS write backend installed — run: shwemount doctor"
+  for be in $list; do
+    case "$be" in
+      fskit)   mp=$(try_fskit   "$id" "$name") ;;
+      ntfsmac) mp=$(try_ntfsmac "$id" "$name") ;;
+      ntfs3g)  mp=$(try_ntfs3g  "$id" "$name") ;;
+      *) die "unknown backend $be" ;;
+    esac
+    if [ $? -eq 0 ] && [ -n "$mp" ]; then echo "OK	$id	$be	$mp"; return 0; fi
+  done
+  diskutil mount "$id" >/dev/null 2>&1   # give the user back the read-only mount
+  die "could not mount $id read/write (tried: $(echo $list))"
+}
+
+cmd_unmount() {
+  local id rec be mp; id=$(clean_id "${1:-}")
+  rec=$(state_get "$id"); be=$(printf '%s' "$rec" | cut -f2); mp=$(printf '%s' "$rec" | cut -f3)
+  case "$be" in
+    ntfsmac) ntfsmac unmount "$id" </dev/null >/dev/null 2>&1 || umount "$mp" 2>/dev/null ;;
+    fskit)   umount "$mp" 2>/dev/null || diskutil unmount "$mp" >/dev/null 2>&1 ;;
+    ntfs3g)  diskutil unmount "$mp" >/dev/null 2>&1 || umount "$mp" 2>/dev/null ;;
+    *)       diskutil unmount "$id" >/dev/null 2>&1 ;;
+  esac
+  sync
+  if [ -n "$mp" ] && is_mounted_at "$mp"; then
+    diskutil unmount force "$mp" >/dev/null 2>&1 || die "volume busy — close files on it and retry"
+  fi
+  case "$mp" in "$HOME"/ShweMount/*) rmdir "$mp" 2>/dev/null ;; esac
+  state_del "$id"; echo "OK	$id	unmounted"
+}
+
+cmd_eject() {
+  local id whole; id=$(clean_id "${1:-}"); cmd_unmount "$id" >/dev/null
+  whole=$(echo "$id" | sed -E 's/s[0-9]+$//'); diskutil eject "$whole" >/dev/null 2>&1 && echo "OK	$whole	ejected"
+}
+
+cmd_auto() {
+  cmd_list | awk -F'\t' '$5=="ro"{print $1}' | while read -r id; do cmd_mount "$id"; done
+}
+
+cmd_doctor() {
+  local ok="✅" no="—"
+  echo "Shwe Mount doctor  ($(sw_vers -productVersion 2>/dev/null), $(uname -m))"
+  echo
+  if have_fskit;   then echo "$ok fskit    FSKit ntfs3g extension enabled"; else echo "$no fskit    not found  → install xntfs (Mac App Store), then System Settings › General › Login Items & Extensions › File System Extensions › turn on ntfs3g"; fi
+  if have_ntfsmac; then echo "$ok ntfsmac  $(command -v ntfsmac)"; else echo "$no ntfsmac  not found  → brew tap khr898/ntfsmac && brew install ntfsmac   (recommended for M-series)"; fi
+  if have_ntfs3g;  then echo "$ok ntfs3g   $(ntfs3g_bin) + macFUSE"; else echo "$no ntfs3g   not found  → brew install --cask macfuse && brew tap gromgit/fuse && brew install gromgit/fuse/ntfs-3g-mac   (needs reduced security on Apple Silicon)"; fi
+  echo; echo "Order used: $(backends | tr '\n' ' ')"
+}
+
+case "${1:-}" in
+  list)            cmd_list ;;
+  mount)           cmd_mount "${2:-}" ;;
+  unmount|umount)  cmd_unmount "${2:-}" ;;
+  eject)           cmd_eject "${2:-}" ;;
+  auto)            cmd_auto ;;
+  doctor)          cmd_doctor ;;
+  *) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//' ;;
+esac

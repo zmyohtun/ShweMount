@@ -1,0 +1,188 @@
+// Shwe Mount — tiny menu bar NTFS read/write mounter (Apple Silicon, macOS 13+)
+// Build: ./build.sh     (single file, AppKit only, no dependencies)
+
+import AppKit
+import ServiceManagement
+
+struct Vol {
+    let id, name, size, mountPoint, state, backend: String   // state: rw | ro | off
+}
+
+final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
+    var item: NSStatusItem!
+    var menu: NSMenu!
+    var vols: [Vol] = []
+    var busy = Set<String>()
+    var autoFailed = Set<String>()   // never loop on a drive that refused to mount
+    let font = NSFont.systemFont(ofSize: 15)            // larger, easy-to-read text
+    let small = NSFont.systemFont(ofSize: 12.5)
+    let q = DispatchQueue(label: "shwe.mount")
+    var autoMount: Bool {
+        get { UserDefaults.standard.object(forKey: "auto") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "auto") }
+    }
+    lazy var script: String = Bundle.main.path(forResource: "shwemount", ofType: nil) ?? "/opt/homebrew/bin/shwemount"
+
+    func applicationDidFinishLaunching(_ n: Notification) {
+        item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        menu = NSMenu()
+        setIcon(false)
+        menu.delegate = self
+        item.menu = menu
+        let nc = NSWorkspace.shared.notificationCenter
+        nc.addObserver(self, selector: #selector(volChanged(_:)), name: NSWorkspace.didMountNotification, object: nil)
+        nc.addObserver(self, selector: #selector(volChanged(_:)), name: NSWorkspace.didUnmountNotification, object: nil)
+        refresh(thenAuto: autoMount)
+    }
+
+    // MARK: shell
+    @discardableResult
+    func run(_ args: [String]) -> (Int32, String) {
+        let p = Process(); let out = Pipe()
+        p.executableURL = URL(fileURLWithPath: "/bin/bash")
+        p.arguments = [script] + args
+        p.standardOutput = out; p.standardError = out
+        do { try p.run() } catch { return (1, "\(error)") }
+        let data = out.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        return (p.terminationStatus, String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    func refresh(thenAuto: Bool = false) {
+        q.async {
+            let (_, out) = self.run(["list"])
+            let v = out.split(separator: "\n").compactMap { line -> Vol? in
+                let f = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
+                return f.count >= 6 ? Vol(id: f[0], name: f[1], size: f[2], mountPoint: f[3], state: f[4], backend: f[5]) : nil
+            }
+            DispatchQueue.main.async {
+                self.vols = v
+                self.autoFailed.formIntersection(v.map { $0.id })
+                self.setIcon(v.contains { $0.state == "rw" })
+                if thenAuto { v.filter { $0.state == "ro" && !self.busy.contains($0.id) && !self.autoFailed.contains($0.id) }.forEach { self.doMount($0, auto: true) } }
+            }
+        }
+    }
+
+    @objc func volChanged(_ n: Notification) {
+        // small delay lets diskutil settle after macOS' own read-only mount
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { self.refresh(thenAuto: self.autoMount) }
+    }
+
+    func setIcon(_ active: Bool) {
+        let name = active ? "externaldrive.fill.badge.checkmark" : "externaldrive"
+        let img = NSImage(systemSymbolName: name, accessibilityDescription: "Shwe Mount")
+        img?.isTemplate = true
+        item.button?.image = img
+    }
+
+    func flash(_ text: String) {
+        item.button?.title = " " + text
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { self.item.button?.title = "" }
+    }
+
+    // MARK: actions
+    func doMount(_ v: Vol, auto: Bool = false) {
+        if !auto { autoFailed.remove(v.id) }
+        busy.insert(v.id); flash("Mounting \(v.name)…")
+        q.async {
+            let (code, out) = self.run(["mount", v.id])
+            DispatchQueue.main.async {
+                self.busy.remove(v.id)
+                if code == 0 {
+                    self.flash("✓ \(v.name) writable")
+                    let mp = out.split(separator: "\t").last.map(String.init) ?? ""
+                    if !mp.isEmpty { NSWorkspace.shared.open(URL(fileURLWithPath: mp)) }
+                } else {
+                    self.autoFailed.insert(v.id)
+                    self.alert("Could not mount \(v.name) read/write", out + "\n\nOpen “Backends…” to see what is installed.")
+                }
+                self.refresh()
+            }
+        }
+    }
+
+    func doUnmount(_ v: Vol, eject: Bool) {
+        busy.insert(v.id); flash(eject ? "Ejecting…" : "Unmounting…")
+        q.async {
+            let (code, out) = self.run([eject ? "eject" : "unmount", v.id])
+            DispatchQueue.main.async {
+                self.busy.remove(v.id)
+                if code == 0 { self.flash(eject ? "✓ Safe to unplug" : "✓ Unmounted") }
+                else { self.alert("Could not unmount \(v.name)", out) }
+                self.refresh()
+            }
+        }
+    }
+
+    @objc func mountAct(_ s: NSMenuItem)   { if let v = s.representedObject as? Vol { doMount(v) } }
+    @objc func unmountAct(_ s: NSMenuItem) { if let v = s.representedObject as? Vol { doUnmount(v, eject: false) } }
+    @objc func ejectAct(_ s: NSMenuItem)   { if let v = s.representedObject as? Vol { doUnmount(v, eject: true) } }
+    @objc func openAct(_ s: NSMenuItem)    { if let v = s.representedObject as? Vol { NSWorkspace.shared.open(URL(fileURLWithPath: v.mountPoint)) } }
+    @objc func mountAll() { vols.filter { $0.state != "rw" && !busy.contains($0.id) }.forEach { self.doMount($0) } }
+    @objc func toggleAuto() { autoMount.toggle(); if autoMount { refresh(thenAuto: true) } }
+    @objc func toggleLogin() {
+        let s = SMAppService.mainApp
+        do { if s.status == .enabled { try s.unregister() } else { try s.register() } }
+        catch { alert("Launch at login", error.localizedDescription) }
+    }
+    @objc func doctor() { q.async { let (_, o) = self.run(["doctor"]); DispatchQueue.main.async { self.alert("Shwe Mount — backends", o) } } }
+    @objc func quit() { NSApp.terminate(nil) }
+
+    func alert(_ title: String, _ text: String) {
+        NSApp.activate(ignoringOtherApps: true)
+        let a = NSAlert(); a.messageText = title
+        let tv = NSTextField(wrappingLabelWithString: text)
+        tv.font = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
+        tv.preferredMaxLayoutWidth = 560; tv.isSelectable = true
+        tv.frame = NSRect(x: 0, y: 0, width: 560, height: tv.intrinsicContentSize.height)
+        a.accessoryView = tv
+        a.runModal()
+    }
+
+    // MARK: menu
+    func mi(_ title: String, _ sel: Selector?, _ obj: Any? = nil, f: NSFont? = nil, key: String = "") -> NSMenuItem {
+        let m = NSMenuItem(title: title, action: sel, keyEquivalent: key)
+        m.target = self; m.representedObject = obj
+        m.attributedTitle = NSAttributedString(string: title, attributes: [.font: f ?? font])
+        return m
+    }
+
+    func menuNeedsUpdate(_ m: NSMenu) {
+        refresh()   // keep list fresh for next open; current open uses cache (instant)
+        m.removeAllItems()
+        m.addItem(mi("Shwe Mount — NTFS", nil, f: NSFont.boldSystemFont(ofSize: 15)))
+        m.addItem(.separator())
+        if vols.isEmpty {
+            m.addItem(mi("No NTFS drive connected", nil, f: small))
+        }
+        for v in vols {
+            let label: String
+            if busy.contains(v.id) { label = "⏳ working…" }
+            else { label = v.state == "rw" ? "🟢 Read/Write" : v.state == "ro" ? "🟠 Read-only" : "⚪️ Not mounted" }
+            let top = mi("\(v.name)   \(v.size)   \(label)", nil)
+            let sub = NSMenu()
+            if v.state != "rw" { sub.addItem(mi("Mount Read/Write", #selector(mountAct(_:)), v)) }
+            if v.state != "off" { sub.addItem(mi("Open in Finder", #selector(openAct(_:)), v)) }
+            if v.state != "off" { sub.addItem(mi("Unmount", #selector(unmountAct(_:)), v)) }
+            sub.addItem(mi("Eject (safe to unplug)", #selector(ejectAct(_:)), v))
+            sub.addItem(.separator())
+            sub.addItem(mi("\(v.id) · \(v.backend == "-" ? "" : v.backend)  \(v.mountPoint == "-" ? "" : v.mountPoint)", nil, f: small))
+            top.submenu = sub
+            m.addItem(top)
+        }
+        m.addItem(.separator())
+        if vols.contains(where: { $0.state != "rw" }) { m.addItem(mi("Mount All Read/Write", #selector(mountAll), key: "m")) }
+        let a = mi("Auto-mount NTFS as Read/Write", #selector(toggleAuto)); a.state = autoMount ? .on : .off; m.addItem(a)
+        let l = mi("Launch at Login", #selector(toggleLogin)); l.state = SMAppService.mainApp.status == .enabled ? .on : .off; m.addItem(l)
+        m.addItem(mi("Backends…", #selector(doctor)))
+        m.addItem(.separator())
+        m.addItem(mi("Quit Shwe Mount", #selector(quit), key: "q"))
+    }
+}
+
+let app = NSApplication.shared
+let delegate = App()
+app.delegate = delegate
+app.setActivationPolicy(.accessory)
+app.run()

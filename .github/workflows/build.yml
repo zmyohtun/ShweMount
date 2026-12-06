@@ -1,0 +1,11 @@
+name: build
+on: [push, workflow_dispatch]
+jobs:
+  mac:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - run: chmod +x build.sh shwemount && ./build.sh
+      - run: ditto -c -k --keepParent "Shwe Mount.app" ShweMount-app.zip
+      - uses: actions/upload-artifact@v4
+        with: { name: ShweMount-app, path: ShweMount-app.zip }
