@@ -33,6 +33,38 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         nc.addObserver(self, selector: #selector(volChanged(_:)), name: NSWorkspace.didMountNotification, object: nil)
         nc.addObserver(self, selector: #selector(volChanged(_:)), name: NSWorkspace.didUnmountNotification, object: nil)
         refresh(thenAuto: autoMount)
+        checkDriver()
+    }
+
+    // MARK: one-click driver setup
+    func checkDriver() {
+        q.async {
+            let (code, _) = self.run(["has-backend"])
+            guard code != 0 else { return }
+            DispatchQueue.main.async { self.offerSetup("Shwe Mount needs its free NTFS driver",
+                "To write to Windows (NTFS) drives, Shwe Mount installs a small free driver (anylinuxfs + ntfsmac).\n\nClick Install Driver. A window opens and does everything — you only type your Mac password once. It takes 2–5 minutes.") }
+        }
+    }
+
+    func offerSetup(_ title: String, _ text: String) {
+        NSApp.activate(ignoringOtherApps: true)
+        let a = NSAlert(); a.messageText = title; a.informativeText = text
+        a.addButton(withTitle: "Install Driver"); a.addButton(withTitle: "Later")
+        if a.runModal() == .alertFirstButtonReturn { runSetup() }
+    }
+
+    @objc func runSetup() {
+        let fm = FileManager.default
+        let dir = fm.homeDirectoryForCurrentUser.appendingPathComponent(".shwemount")
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        guard let src = Bundle.main.path(forResource: "setup", ofType: "sh") else { return }
+        let cmd = dir.appendingPathComponent("Install Shwe Mount Driver.command")
+        try? fm.removeItem(at: cmd)
+        try? fm.copyItem(atPath: src, toPath: cmd.path)
+        let cli = dir.appendingPathComponent("shwemount")
+        try? fm.removeItem(at: cli); try? fm.copyItem(atPath: script, toPath: cli.path)
+        for f in [cmd, cli] { try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: f.path) }
+        NSWorkspace.shared.open(cmd)
     }
 
     // MARK: shell
@@ -95,6 +127,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     if !mp.isEmpty { NSWorkspace.shared.open(URL(fileURLWithPath: mp)) }
                 } else {
                     self.autoFailed.insert(v.id)
+                    if out.contains("no NTFS write backend") {
+                        self.offerSetup("NTFS driver not installed", "Shwe Mount needs its free driver to write to \(v.name). Install it now?")
+                        self.refresh(); return
+                    }
                     self.alert("Could not mount \(v.name) read/write", out + "\n\nOpen “Backends…” to see what is installed.")
                 }
                 self.refresh()
@@ -176,6 +212,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let a = mi("Auto-mount NTFS as Read/Write", #selector(toggleAuto)); a.state = autoMount ? .on : .off; m.addItem(a)
         let l = mi("Launch at Login", #selector(toggleLogin)); l.state = SMAppService.mainApp.status == .enabled ? .on : .off; m.addItem(l)
         m.addItem(mi("Backends…", #selector(doctor)))
+        m.addItem(mi("Install / Repair Driver…", #selector(runSetup)))
         m.addItem(.separator())
         m.addItem(mi("Quit Shwe Mount", #selector(quit), key: "q"))
     }

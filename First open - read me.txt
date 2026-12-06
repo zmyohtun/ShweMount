@@ -1,0 +1,17 @@
+SHWE MOUNT — install in 3 steps
+================================
+
+1. Drag "Shwe Mount" onto the Applications folder.
+
+2. Open Applications and double-click Shwe Mount.
+   macOS will say it cannot check the app (it is free, not from the App Store).
+   → Click "Done".
+   → Open System Settings › Privacy & Security, scroll down,
+     click "Open Anyway" next to Shwe Mount, then enter your password.
+   (Only needed the very first time.)
+
+3. Shwe Mount asks to install its free NTFS driver → click "Install Driver".
+   A window does everything (2–5 minutes). Type your Mac password once.
+
+Done. Plug in any Windows/NTFS drive — it opens read/write automatically.
+Always use "Eject (safe to unplug)" from the Shwe Mount menu before unplugging.

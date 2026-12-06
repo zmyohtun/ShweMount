@@ -194,5 +194,6 @@ case "${1:-}" in
   eject)           cmd_eject "${2:-}" ;;
   auto)            cmd_auto ;;
   doctor)          cmd_doctor ;;
+  has-backend)     [ -n "$(backends)" ] ;;
   *) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//' ;;
 esac

@@ -5,7 +5,11 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
-      - run: chmod +x build.sh shwemount && ./build.sh
-      - run: ditto -c -k --keepParent "Shwe Mount.app" ShweMount-app.zip
+      - run: chmod +x build.sh shwemount setup.sh && ./build.sh
+      - name: Make DMG
+        run: |
+          mkdir dmg && cp -R "Shwe Mount.app" dmg/ && ln -s /Applications dmg/Applications
+          cp "First open - read me.txt" dmg/
+          hdiutil create -volname "Shwe Mount" -srcfolder dmg -ov -format UDZO ShweMount.dmg
       - uses: actions/upload-artifact@v4
-        with: { name: ShweMount-app, path: ShweMount-app.zip }
+        with: { name: ShweMount-dmg, path: ShweMount.dmg }
