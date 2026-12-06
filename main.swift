@@ -122,9 +122,15 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             DispatchQueue.main.async {
                 self.busy.remove(v.id)
                 if code == 0 {
-                    self.flash("✓ \(v.name) writable")
-                    let mp = out.split(separator: "\t").last.map(String.init) ?? ""
+                    let okLine = out.split(separator: "\n").last(where: { $0.hasPrefix("OK") }).map(String.init) ?? out
+                    let f = okLine.split(separator: "\t").map(String.init)
+                    let mp = f.count > 3 ? f[3] : ""
+                    let flag = f.count > 4 ? f[4] : ""
                     if !mp.isEmpty { NSWorkspace.shared.open(URL(fileURLWithPath: mp)) }
+                    if flag == "RO-HIBERNATED" { self.flash("🟠 \(v.name) read-only"); self.askForce(v) }
+                    else if flag == "RO" { self.flash("🟠 \(v.name) read-only")
+                        self.alert("\(v.name) opened read-only", "The NTFS driver opened this drive read-only (the file system may need checking in Windows: run  chkdsk /f  there).") }
+                    else { self.flash("✓ \(v.name) writable") }
                 } else {
                     self.autoFailed.insert(v.id)
                     if out.contains("no NTFS write backend") {
@@ -137,6 +143,35 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         }
     }
+
+    func askForce(_ v: Vol) {
+        NSApp.activate(ignoringOtherApps: true)
+        let a = NSAlert()
+        a.messageText = "\(v.name) is locked by Windows (hibernated)"
+        a.informativeText = """
+        Windows was hibernated or shut down with Fast Startup, so the drive opened READ-ONLY to protect it.
+
+        Safest: connect it to its Windows PC and hold Shift while clicking Shut down.
+
+        Force Read/Write deletes Windows' hibernation file. Saved files are safe, but anything left open in that Windows session is lost and Windows will start fresh.
+        """
+        a.alertStyle = .warning
+        a.addButton(withTitle: "Keep Read-only")
+        a.addButton(withTitle: "Force Read/Write")
+        guard a.runModal() == .alertSecondButtonReturn else { return }
+        busy.insert(v.id); flash("Unlocking \(v.name)…")
+        q.async {
+            let (code, out) = self.run(["force", v.id])
+            DispatchQueue.main.async {
+                self.busy.remove(v.id)
+                if code == 0 && !out.contains("\tRO") { self.flash("✓ \(v.name) writable") }
+                else { self.alert("Could not unlock \(v.name)", out) }
+                self.refresh()
+            }
+        }
+    }
+
+    @objc func forceAct(_ s: NSMenuItem) { if let v = s.representedObject as? Vol { askForce(v) } }
 
     func doUnmount(_ v: Vol, eject: Bool) {
         busy.insert(v.id); flash(eject ? "Ejecting…" : "Unmounting…")
@@ -207,6 +242,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let top = mi("\(v.name)   \(v.size)   \(label)", nil)
             let sub = NSMenu()
             if v.state != "rw" { sub.addItem(mi("Mount Read/Write", #selector(mountAct(_:)), v)) }
+            if v.state == "ro" && v.backend == "anylinuxfs" { sub.addItem(mi("Force Read/Write (Windows hibernated)…", #selector(forceAct(_:)), v)) }
             if v.state != "off" { sub.addItem(mi("Open in Finder", #selector(openAct(_:)), v)) }
             if v.state != "off" { sub.addItem(mi("Unmount", #selector(unmountAct(_:)), v)) }
             sub.addItem(mi("Eject (safe to unplug)", #selector(ejectAct(_:)), v))

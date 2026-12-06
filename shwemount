@@ -71,7 +71,7 @@ cmd_list() {
     rec=$(state_get "$id")
     if [ -n "$rec" ]; then
       local smp; smp=$(printf '%s' "$rec" | cut -f3); be=$(printf '%s' "$rec" | cut -f2)
-      if is_mounted_at "$smp"; then mp="$smp"; ro="No"; else state_del "$id"; be="macOS"; fi
+      if is_mounted_at "$smp"; then mp="$smp"; ro="No"; [ "$be" = anylinuxfs ] && alfs_ro "$id" && ro="Yes"; else state_del "$id"; be="macOS"; fi
     fi
     if [ -z "$mp" ]; then st=off; elif printf '%s' "$ro" | grep -q '^No'; then st=rw; else st=ro; fi
     [ "$st" = off ] && be="-"
@@ -109,16 +109,22 @@ admin_run() {     # $1 command string, $2 prompt  → runs with the macOS passwo
   osascript -e "do shell script \"$sh\" with administrator privileges with prompt \"$2\"" 2>&1
 }
 
+alfs_ro() {      # true if anylinuxfs mounted $1 read-only
+  local b; b=$(alfs_bin) || return 1
+  "$b" status 2>/dev/null | grep -E "/dev/$1 on " | grep -qE '\(ntfs[^)]*[ ,(]ro[,)]|, ro,'
+}
+existing_alfs_mp() { mount | grep -E "^$1\.local:" | head -1 | sed -E 's/^.* on (.*) \(.*$/\1/'; }
+
 nfs_mounts() { mount | grep -iE '\((nfs|smbfs)' | sed -E 's/^.* on (.*) \(.*$/\1/' | sort; }
 
-try_anylinuxfs() { # id name   — direct anylinuxfs (NFS micro-VM), sudo asks via Shwe password box
+try_anylinuxfs() { # id name [extra-opts]  — direct anylinuxfs (NFS micro-VM), sudo asks via Shwe password box
   local bin before log pid mp i; bin=$(alfs_bin) || return 1
   before=$(nfs_mounts); log="$STATE_DIR/anylinuxfs.log"
   diskutil unmount "$1" >/dev/null 2>&1
   if [ -n "${SUDO_ASKPASS:-}" ]; then
-    nohup sudo -A -E "$bin" mount "/dev/$1" </dev/null >"$log" 2>&1 &
+    nohup sudo -A -E "$bin" mount ${3:-} "/dev/$1" </dev/null >"$log" 2>&1 &
   else
-    nohup "$bin" mount "/dev/$1" </dev/null >"$log" 2>&1 &
+    nohup "$bin" mount ${3:-} "/dev/$1" </dev/null >"$log" 2>&1 &
   fi
   pid=$!
   for i in $(seq 1 90); do
@@ -164,12 +170,31 @@ try_ntfs3g() {  # id name   (needs admin – macOS shows its own password box)
   state_set "$1" ntfs3g "$mp"; echo "$mp"; return 0
 }
 
+mount_report() {  # id backend mp  → OK line, flags read-only/hibernated
+  local flag=""
+  if [ "$2" = anylinuxfs ] && alfs_ro "$1"; then
+    if ls "$3" 2>/dev/null | grep -qi '^hiberfil.sys$'; then flag="	RO-HIBERNATED"; else flag="	RO"; fi
+  fi
+  echo "OK	$1	$2	$3$flag"
+}
+
+cmd_force() {     # remount deleting Windows hibernation file (user confirmed in app)
+  local id name inf mp; id=$(clean_id "${1:-}")
+  inf=$(info "$id"); name=$(field "Volume Name" "$inf"); [ -z "$name" ] && name="$id"
+  cmd_unmount "$id" >/dev/null 2>&1; sleep 2
+  : > "$STATE_DIR/last_error"
+  mp=$(try_anylinuxfs "$id" "$name" "-o remove_hiberfile") || { echo "shwemount: force mount failed" >&2; cat "$STATE_DIR/last_error" >&2; exit 1; }
+  mount_report "$id" anylinuxfs "$mp"
+}
+
 cmd_mount() {
   local id name inf be mp list; id=$(clean_id "${1:-}")
   inf=$(info "$id"); [ -n "$inf" ] || die "no such disk: $id"
   name=$(field "Volume Name" "$inf"); [ -z "$name" ] && name="$id"
   name=$(printf '%s' "$name" | tr '/:' '__')
   : > "$STATE_DIR/last_error"
+  local em; em=$(existing_alfs_mp "$id")
+  if [ -n "$em" ]; then state_set "$id" anylinuxfs "$em"; mount_report "$id" anylinuxfs "$em"; return 0; fi
   list=$(backends); [ -n "$list" ] || die "no NTFS write backend installed — run: shwemount doctor"
   for be in $list; do
     case "$be" in
@@ -179,7 +204,7 @@ cmd_mount() {
       ntfs3g)  mp=$(try_ntfs3g  "$id" "$name") ;;
       *) die "unknown backend $be" ;;
     esac
-    if [ $? -eq 0 ] && [ -n "$mp" ]; then echo "OK	$id	$be	$mp"; return 0; fi
+    if [ $? -eq 0 ] && [ -n "$mp" ]; then mount_report "$id" "$be" "$mp"; return 0; fi
   done
   diskutil mount "$id" >/dev/null 2>&1   # give the user back the read-only mount
   echo "shwemount: could not mount $id read/write (tried: $(echo $list))" >&2
@@ -232,6 +257,7 @@ case "${1:-}" in
   mount)           cmd_mount "${2:-}" ;;
   unmount|umount)  cmd_unmount "${2:-}" ;;
   eject)           cmd_eject "${2:-}" ;;
+  force)           cmd_force "${2:-}" ;;
   auto)            cmd_auto ;;
   doctor)          cmd_doctor ;;
   has-backend)     [ -n "$(backends)" ] ;;
